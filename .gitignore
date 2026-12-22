@@ -1,0 +1,6 @@
+.DS_Store
+# Notes de travail locales (mentionnent d'autres projets) : hors du dépôt public
+CLAUDE.md
+
+# Config MCP locale de Claude
+.mcp.json

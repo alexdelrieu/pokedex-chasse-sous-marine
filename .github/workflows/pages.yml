@@ -1,0 +1,41 @@
+# Publie le site sur GitHub Pages à chaque envoi :
+#   branche main -> https://<compte>.github.io/pokedex-chasse-sous-marine/        (site des amis)
+#   branche test -> https://<compte>.github.io/pokedex-chasse-sous-marine/test/   (essais)
+# Attention : les deux versions utilisent la même base Supabase.
+name: Pages
+on:
+  push:
+    branches: [main, test]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, path: main }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { ref: test, path: test }
+      - name: Assembler le site
+        run: |
+          EX="--exclude=.git --exclude=.github --exclude=supabase --exclude=.mcp.json --exclude=schema.sql --exclude=*.md"
+          mkdir -p _site/test
+          rsync -a $EX main/ _site/
+          if [ -f test/index.html ]; then rsync -a $EX test/ _site/test/; else rmdir _site/test; fi
+          touch _site/.nojekyll
+          ls -R _site | head -40
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+      - id: d
+        uses: actions/deploy-pages@v4
