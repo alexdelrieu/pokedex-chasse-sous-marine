@@ -62,3 +62,27 @@ drop policy if exists "photos ajout" on storage.objects;
 create policy "photos ajout" on storage.objects for insert to authenticated with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
 drop policy if exists "photos suppression" on storage.objects;
 create policy "photos suppression" on storage.objects for delete to authenticated using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Fil : légende de la prise et commentaires des membres (migration fil_commentaires)
+alter table public.prises add column if not exists legende text check (legende is null or char_length(legende) <= 280);
+grant update (photos, couverture, legende) on public.prises to authenticated;
+create table if not exists public.commentaires (
+  id uuid primary key default gen_random_uuid(),
+  prise_id uuid not null references public.prises on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  texte text not null check (char_length(btrim(texte)) between 1 and 500),
+  cree_le timestamptz not null default now()
+);
+create index if not exists commentaires_prise_idx on public.commentaires (prise_id, cree_le);
+create index if not exists commentaires_user_idx on public.commentaires (user_id);
+alter table public.commentaires enable row level security;
+revoke all on public.commentaires from anon, authenticated;
+grant select, delete on public.commentaires to authenticated;
+grant insert (prise_id, texte) on public.commentaires to authenticated;
+drop policy if exists "commentaires lecture" on public.commentaires;
+create policy "commentaires lecture" on public.commentaires for select to authenticated using (true);
+drop policy if exists "commentaires ajout" on public.commentaires;
+create policy "commentaires ajout" on public.commentaires for insert to authenticated with check (user_id = (select auth.uid()));
+drop policy if exists "commentaires suppression" on public.commentaires;
+create policy "commentaires suppression" on public.commentaires for delete to authenticated using (
+  user_id = (select auth.uid()) or exists (select 1 from public.prises p where p.id = prise_id and p.user_id = (select auth.uid())));

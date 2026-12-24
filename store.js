@@ -22,10 +22,11 @@ const local = {
     for (const x of same) if (x !== c && x.couverture) { x.couverture = false; await tx('readwrite', s => s.put(x)); }
     c.couverture = true; await tx('readwrite', s => s.put(c));
   },
+  async setLegende(c, txt) { c.legende = txt || null; await tx('readwrite', s => s.put(c)); },
   leaderboard: async () => []
 };
 
-let sb = null, me = null, everyone = [];
+let sb = null, me = null, everyone = [], pseudos = null;
 const toB = d => fetch(d).then(r => r.blob());
 const remote = {
   shared: true,
@@ -75,10 +76,10 @@ const remote = {
     const paths = [];
     try { for (const p of c.photos) paths.push(await remote.upload(p)); }
     catch (e) { if (paths.length) await sb.storage.from('photos').remove(paths); throw e; }
-    const row = { id: c.id, num: c.num, date: c.date, zone: c.zone, taille: c.taille ?? null, poids: c.poids ?? null, lat: c.lat, lon: c.lon, photos: paths };
+    const row = { id: c.id, num: c.num, date: c.date, zone: c.zone, taille: c.taille ?? null, poids: c.poids ?? null, lat: c.lat, lon: c.lon, photos: paths, legende: c.legende || null };
     const { error } = await sb.from('prises').insert(row);
     if (error) { if (paths.length) await sb.storage.from('photos').remove(paths); throw error; }
-    Object.assign(c, { user_id: me.id, photo_paths: paths });
+    Object.assign(c, { user_id: me.id, photo_paths: paths, cree_le: new Date().toISOString() });
     everyone.push(c);
   },
   async addPhoto(c, data) {
@@ -116,11 +117,34 @@ const remote = {
     if (c?.photo_paths?.length) await sb.storage.from('photos').remove(c.photo_paths);
     everyone = everyone.filter(x => x.id !== id);
   },
+  async setLegende(c, txt) {
+    const { error } = await sb.from('prises').update({ legende: txt || null }).eq('id', c.id);
+    if (error) throw error;
+    c.legende = txt || null;
+  },
+  // Pseudos des membres (id -> pseudo), lus une fois par session
+  async pseudos() {
+    if (!pseudos) { const { data, error } = await sb.from('profils').select('id,pseudo'); if (error) throw error; pseudos = Object.fromEntries(data.map(p => [p.id, p.pseudo])); }
+    return pseudos;
+  },
+  // Commentaires du fil
+  async comments(ids) {
+    if (!ids.length) return [];
+    const { data, error } = await sb.from('commentaires').select('*').in('prise_id', ids).order('cree_le');
+    if (error) throw error;
+    return data;
+  },
+  async addComment(prise_id, texte) {
+    const { data, error } = await sb.from('commentaires').insert({ prise_id, texte }).select().single();
+    if (error) throw error;
+    return data;
+  },
+  async removeComment(id) { const { error } = await sb.from('commentaires').delete().eq('id', id); if (error) throw error; },
   // Classement : points calculés avec le même barème pour chaque membre
   async leaderboard(S, ptsFor) {
-    const { data: prof } = await sb.from('profils').select('id,pseudo');
+    const ps = await remote.pseudos();
     const byUser = {}; everyone.forEach(c => (byUser[c.user_id] ||= []).push(c));
-    return (prof || []).map(p => { const list = byUser[p.id] || []; return { nom: p.id === me.id ? p.pseudo + ' (toi)' : p.pseudo, points: ptsFor(list), especes: new Set(list.filter(c => !S.find(s => s.num === c.num)?.protege).map(c => c.num)).size }; }).sort((a, b) => b.points - a.points);
+    return Object.entries(ps).map(([id, pseudo]) => { const list = byUser[id] || []; return { id, nom: pseudo, toi: id === me.id, points: ptsFor(list), prises: list.length, especes: new Set(list.filter(c => !S.find(s => s.num === c.num)?.protege).map(c => c.num)).size }; }).sort((a, b) => b.points - a.points || b.especes - a.especes);
   }
 };
 

@@ -13,7 +13,7 @@ const ZONES = [
   { id: 'caparica-espichel', n: 'Caparica et Cabo Espichel', poly: [[38.68, -9.25], [38.64, -9.30], [38.64, -9.62], [38.40, -9.62], [38.40, -9.21], [38.42, -9.22], [38.60, -9.22]] }];
 const FORBIDDEN = { n: 'Parc de l\'Arrábida : chasse interdite', poly: [[38.44, -9.21], [38.40, -9.21], [38.40, -8.85], [38.48, -8.85], [38.47, -9.10]] };
 
-let S = [], C = [], view = 'col', filt = -1, q = '', zone = 'cascais', pend = null, map = null, ADMIN = false;
+let S = [], C = [], view = 'feed', feedN = 15, CM = {}, PS = {}, filt = -1, q = '', zone = 'cascais', pend = null, map = null, ADMIN = false;
 // Mot de passe provisoire lisible (sans 0/O, 1/l/I) pour les comptes créés par l'admin
 const genPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint32Array(10)); return [...r].map(x => a[x % a.length]).join('').replace(/(.{5})/, '$1-'); };
 const $ = s => document.querySelector(s);
@@ -21,6 +21,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0)
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fmt = d => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const zn = id => ZONES.find(z => z.id === id)?.n || '';
+const fmtT = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+// Toutes les prises visibles : celles du groupe en mode partagé, les miennes en mode local
+const allC = () => store.everyone ? store.everyone() : C;
+const myId = () => store.shared ? store.user()?.id : undefined;
+const who = c => store.shared ? (PS[c.user_id] || 'Membre') : 'Moi';
+const ofUser = c => store.shared ? allC().filter(x => x.user_id === c.user_id) : C;
 
 function fish(s, size = 56, ghost) {
   const c = ghost ? '#7fa3b1' : s.couleur, k = ghost ? '#5c8291' : '#0002';
@@ -100,6 +106,17 @@ const views = {
     <p class="note" style="margin:2px 0 0">Touche une zone sur la carte. Les espèces sont classées par prises dans la zone, puis de la plus commune à la plus rare dans la région.</p>
     <ul class="list">${rows.map(({ s, n }) => `<li><span>${fish(s, 40, !caught(s.num).length)}</span><span><b>${caught(s.num).length ? esc(s.nom) : '???'}</b> <span class="tag" style="background:${R[rIdx(s.rarete)].c};font-size:12px;padding:0 8px">${s.rarete}</span><div class="bar"><i style="width:${n / max * 100}%"></i></div></span><span class="note">${n ? `${n} prise${n > 1 ? 's' : ''}${store.shared ? ' du groupe' : ''}` : ''}</span></li>`).join('')}</ul></div>`;
   },
+  feed() {
+    const list = [...allC()].sort((a, b) => ((b.cree_le || b.date) + b.id).localeCompare((a.cree_le || a.date) + a.id));
+    return header('Fil du groupe') + `<div class="body">${list.slice(0, feedN).map(post).join('') || `<p class="note">Aucune prise pour l'instant.</p><button class="btn" data-v="add">Ajouter la première</button>`}
+    ${list.length > feedN ? '<button class="btn alt" id="more">Voir les prises plus anciennes</button>' : ''}</div>`;
+  },
+  rank() {
+    return header('Classement') + `<div class="body">
+    <div class="card"><h3>Classement entre amis</h3>${store.shared ? '<div id="board" class="note">Chargement…</div>' : '<p class="note" style="margin:0">Le classement s\'activera quand la base partagée sera branchée.</p>'}</div>
+    <div class="card"><h3>Records du groupe</h3><p class="note" style="margin:0 0 6px">Plus grosse prise légale de chaque espèce${store.shared ? ', tous membres confondus' : ''}.</p>${records()}</div>
+    <p class="note">Points : chaque espèce compte une fois, plus un bonus pour ta plus grosse prise de chaque espèce (détail dans Profil > Barème).</p></div>`;
+  },
   add() { return header('Nouvelle prise') + `<div class="body" id="addb">${step0()}</div>`; },
   pro() {
     const by = R.slice(0, 5).map((r, i) => ({ r, all: S.filter(s => rIdx(s.rarete) === i).length, got: S.filter(s => rIdx(s.rarete) === i && caught(s.num).length).length }));
@@ -107,7 +124,6 @@ const views = {
     return header('Mon profil') + `<div class="body">
     <div class="facts"><div><small>Score total</small><strong>${total()}</strong></div><div><small>Prises</small><strong>${C.length}</strong></div></div>
     <div class="card"><h3>Progression par rareté</h3>${by.map(b => `<div class="rrow"><span>${b.r.n}</span><div class="bar"><i style="width:${b.all ? b.got / b.all * 100 : 0}%;background:${b.r.c}"></i></div><span>${b.got}/${b.all}</span></div>`).join('')}</div>
-    <div class="card"><h3>Classement entre amis</h3>${store.shared ? '<div id="board" class="note">Chargement…</div>' : '<p class="note" style="margin:0">Le classement s\'activera quand la base partagée sera branchée. Pour l\'instant, tes prises restent sur ce téléphone.</p>'}</div>
     <div class="card"><h3>Records de taille</h3>${recs.map(x => `<div class="rrow" style="grid-template-columns:minmax(0,1fr) auto"><span>${esc(x.s.nom)}</span><b>${x.t} cm</b></div>`).join('') || '<p class="note" style="margin:0">Pas encore de record.</p>'}</div>
     <div class="card"><h3>Barème</h3>${R.slice(0, 5).map(r => `<div class="rrow"><span class="tag" style="background:${r.c}">${r.n}</span><span></span><b>${r.p}</b></div>`).join('')}
     <p class="note" style="margin:8px 0 0">Chaque espèce rapporte ses points une seule fois, à sa première capture. Bonus de taille sur ta plus grosse prise de chaque espèce, comparée à toutes les prises du groupe : Top 50 % +25 %, Top 10 % +50 %, Top 1 % +100 %, plus grosse du groupe +150 % des points de l'espèce. Le bonus bouge si quelqu'un fait mieux. Une prise sous la taille minimale légale ne compte pas.</p></div>
@@ -136,6 +152,56 @@ const views = {
   }
 };
 
+// ---- fil ----
+function post(c) {
+  const s = S.find(x => x.num === c.num); if (!s) return '';
+  const L = ofUser(c), p = ptsIn(L, c), t = tier(L, c), n = who(c), mine = !store.shared || c.user_id === myId();
+  const m = c.taille ? c.taille + ' cm' : c.poids ? c.poids + ' g' : '';
+  return `<article class="post" aria-label="${esc(s.nom)}, prise de ${esc(n)}">
+  <div class="ph-h"><span class="av" aria-hidden="true">${esc(n.slice(0, 1).toUpperCase())}</span><span><b>${esc(n)}</b><br><span class="note">${fmt(c.date)} · ${esc(zn(c.zone))}</span></span></div>
+  <div class="pscroll">${c.photos?.length ? c.photos.map((u, k) => `<img src="${u}" alt="${k ? `Photo ${k + 1}` : esc(s.nom)}" loading="lazy">`).join('') : `<div class="nofish">${fish(s, 140)}</div>`}</div>
+  <div class="pb"><b style="font-family:Fredoka;font-size:19px">${esc(s.nom)}</b> <span class="tag" style="background:${R[rIdx(s.rarete)].c};font-size:12px;padding:0 8px">${s.rarete}</span>
+  <div class="note">${[m, p ? `<b style="color:var(--acc)">+${p} pts</b>` : '', t ? t.t + ' du groupe' : '', c.photos?.length > 1 ? `${c.photos.length} photos, fais glisser` : ''].filter(Boolean).join(' · ')}</div>
+  <div id="lg-${c.id}">${legHtml(c, mine)}</div>
+  ${store.shared ? `<div class="cms" id="cm-${c.id}">${cmHtml(c)}</div>
+  <form class="cmf" data-id="${c.id}"><input maxlength="500" required placeholder="Ajouter un commentaire…" aria-label="Commenter la prise de ${esc(n)}" autocomplete="off"><button class="mini" type="submit">Envoyer</button></form>` : ''}</div></article>`;
+}
+const legHtml = (c, mine) => `${c.legende ? `<p class="lg">${esc(c.legende)}</p>` : ''}${mine ? `<button class="lnk" data-elg="${c.id}">${c.legende ? 'Modifier mon commentaire' : 'Ajouter un commentaire sur ma prise'}</button>` : ''}`;
+const legForm = c => `<form class="lgf" data-id="${c.id}"><label class="f" for="lgt-${c.id}">Ton commentaire<textarea id="lgt-${c.id}" maxlength="280" rows="3">${esc(c.legende || '')}</textarea></label>
+  <div style="display:flex;gap:8px;margin-top:6px"><button class="mini" type="submit">Enregistrer</button><button class="mini" type="button" data-clg="${c.id}">Annuler</button></div><p class="note" role="status"></p></form>`;
+function cmHtml(c) {
+  const list = CM[c.id]; if (!list) return '';
+  const own = c.user_id === myId();
+  return list.map(k => `<p class="cm"><b>${esc(PS[k.user_id] || 'Membre')}</b> ${esc(k.texte)} <span class="note">${fmtT(k.cree_le)}</span>${own || k.user_id === myId() ? ` <button data-dcm="${k.id}" data-p="${c.id}" aria-label="Supprimer ce commentaire">Supprimer</button>` : ''}</p>`).join('');
+}
+// Charge les commentaires des prises affichées, puis remplit leurs blocs
+async function loadCm() {
+  if (!store.shared) return;
+  const ids = [...document.querySelectorAll('.cmf')].map(f => f.dataset.id);
+  try {
+    const rows = await store.comments(ids);
+    ids.forEach(id => CM[id] = []); rows.forEach(k => CM[k.prise_id].push(k));
+    ids.forEach(id => { const el = document.getElementById('cm-' + id), c = allC().find(x => x.id === id); if (el && c) el.innerHTML = cmHtml(c); });
+  } catch {}
+}
+// En arrivant sur le fil : recharge les prises du groupe et réaffiche si quelque chose a changé
+async function refreshFeed() {
+  if (!store.shared) return;
+  const sig = () => allC().map(c => c.id + (c.legende || '')).join();
+  const before = sig();
+  try { C = await store.all(); } catch { return; }
+  if (view === 'feed' && sig() !== before && !document.activeElement?.closest('.post')) render();
+}
+function records() {
+  const rows = collectable().map(s => {
+    const L = allC().filter(c => c.num === s.num && !under(s, c) && size(s, c));
+    if (!L.length) return null;
+    const b = L.reduce((a, x) => size(s, x) > size(s, a) || (size(s, x) === size(s, a) && x.date + x.id < a.date + a.id) ? x : a);
+    return { s, b, n: L.length };
+  }).filter(Boolean);
+  return rows.map(({ s, b, n }) => `<div class="rrow" style="grid-template-columns:minmax(0,1fr) auto"><span><b>${esc(s.nom)}</b><br><span class="note">${esc(who(b))} · ${fmt(b.date)}${n > 1 ? ` · ${n} prises mesurées` : ''}</span></span><b>${size(s, b)} ${isWeight(s) ? 'g' : 'cm'}</b></div>`).join('') || '<p class="note" style="margin:0">Pas encore de prise mesurée.</p>';
+}
+
 const step0 = () => `<label class="drop" for="ph">${fish({ forme: 'f', couleur: '#7fa3b1' }, 70)}<b style="font-family:Fredoka;font-size:19px">Prendre ou choisir une photo</b><span class="note">Photo de ta prise, hors de l'eau de préférence.</span><input type="file" id="ph" accept="image/*" capture="environment"></label>
 <label class="f" for="zn">Zone<select id="zn">${ZONES.map(z => `<option value="${z.id}" ${z.id === zone ? 'selected' : ''}>${z.n}</option>`).join('')}</select></label>
 <button class="btn alt" id="gps" type="button">Me localiser</button><p class="note" id="gpsn"></p>`;
@@ -147,6 +213,7 @@ function step1(cands, raison) {
   <input class="search" id="pq" type="search" placeholder="Chercher (sar, bar, poulpe…)" aria-label="Chercher une espèce" style="margin-top:8px">
   <div class="picklist" id="pick">${pickList('')}</div>
   <div id="sizebox"></div><div id="chk"></div>
+  <label class="f" for="lg">Ton commentaire (facultatif)<textarea id="lg" maxlength="280" rows="2" placeholder="Conditions, profondeur, anecdote…"></textarea></label>
   <button class="btn" id="save" disabled>Enregistrer la prise</button>`;
 }
 // Photos de la prise en cours : la première est la photo principale
@@ -219,7 +286,7 @@ function openSheet(num) {
   <div class="facts"><div><small>Points</small><strong>${r.p}</strong></div><div><small>Taille minimale</small><strong>${esc(s.taille_min)}</strong></div>
   <div><small>Prises</small><strong>${g.length}</strong></div><div><small>Record</small><strong>${g.some(c => c.taille) ? Math.max(...g.map(c => c.taille || 0)) + ' cm' : '–'}</strong></div></div>`}
   ${known ? `<div class="card"><h3>Le reconnaître</h3>${esc(s.signes)}.<br><span class="note">Confusion possible : ${esc(s.confusion)}</span></div>` : ''}
-  ${g.length ? `<div class="card"><h3>Mes prises</h3><div class="gal">${g.map(c => `<figure><div class="ph">${c.photos[0] ? `<img src="${c.photos[0]}" alt="">` : fish(s, 70)}</div>${thumbs(c.photos, { ctx: `data-p="${c.id}"`, on: c === cov, onLabel: 'couverture de l\'espèce', add: `<label class="addph">+ Photo<input type="file" data-addp="${c.id}" accept="image/*" hidden aria-label="Ajouter une photo"></label>` })}${fmt(c.date)} · ${esc(zn(c.zone))}${c.taille ? ` · ${c.taille} cm` : ''}${c.poids ? ` · ${c.poids} g` : ''}<br>${pts(c) ? `<b style="color:var(--acc)">+${pts(c)} pts</b>` : '<span class="note">0 pt</span>'}${tier(C, c) ? ` <span class="tag" style="background:var(--acc);font-size:12px;padding:0 8px">${tier(C, c).t}</span>` : ''}<br><button data-del="${c.id}">Supprimer</button></figure>`).join('')}</div></div>` : ''}`;
+  ${g.length ? `<div class="card"><h3>Mes prises</h3><div class="gal">${g.map(c => `<figure><div class="ph">${c.photos[0] ? `<img src="${c.photos[0]}" alt="">` : fish(s, 70)}</div>${thumbs(c.photos, { ctx: `data-p="${c.id}"`, on: c === cov, onLabel: 'couverture de l\'espèce', add: `<label class="addph">+ Photo<input type="file" data-addp="${c.id}" accept="image/*" hidden aria-label="Ajouter une photo"></label>` })}${fmt(c.date)} · ${esc(zn(c.zone))}${c.taille ? ` · ${c.taille} cm` : ''}${c.poids ? ` · ${c.poids} g` : ''}${c.legende ? `<br><i>${esc(c.legende)}</i>` : ''}<br>${pts(c) ? `<b style="color:var(--acc)">+${pts(c)} pts</b>` : '<span class="note">0 pt</span>'}${tier(C, c) ? ` <span class="tag" style="background:var(--acc);font-size:12px;padding:0 8px">${tier(C, c).t}</span>` : ''}<br><button data-del="${c.id}">Supprimer</button></figure>`).join('')}</div></div>` : ''}`;
   $('#sheet').hidden = false; $('#close').focus();
 }
 
@@ -238,7 +305,10 @@ function drawMap() {
 
 async function board() {
   const el = $('#board'); if (!el) return;
-  try { const rows = await store.leaderboard(S, ptsFor); el.innerHTML = rows.map((f, k) => `<div class="rrow" style="grid-template-columns:28px minmax(0,1fr) auto"><b>${k + 1}</b><span>${esc(f.nom)} <span class="note">${f.especes} espèces</span></span><b>${f.points} pts</b></div>`).join('') || 'Personne encore.'; }
+  try {
+    const rows = await store.leaderboard(S, ptsFor), med = ['🥇', '🥈', '🥉'];
+    el.innerHTML = rows.map((f, k) => `<div class="rrow lead${f.toi ? ' me' : ''}" style="grid-template-columns:34px minmax(0,1fr) auto"><b class="rk">${med[k] || k + 1}</b><span><b>${esc(f.nom)}</b>${f.toi ? ' <span class="note">(toi)</span>' : ''}<br><span class="note">${f.especes} espèce${f.especes > 1 ? 's' : ''} · ${f.prises} prise${f.prises > 1 ? 's' : ''}</span></span><b>${f.points} pts</b></div>`).join('') || 'Personne encore.';
+  }
   catch { el.textContent = 'Classement indisponible pour le moment.'; }
 }
 
@@ -258,12 +328,24 @@ function render() {
   document.querySelector('.nav').hidden = view === 'login' || view === 'pseudo';
   document.querySelectorAll('.nav button').forEach(b => b.dataset.v === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (view === 'map') drawMap();
-  if (view === 'pro') { board(); accts(); }
+  if (view === 'pro') accts();
+  if (view === 'rank') board();
+  if (view === 'feed') loadCm();
 }
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
-  if (t.dataset.v) { view = t.dataset.v; pend = null; render(); return; }
+  if (t.dataset.v) { view = t.dataset.v; pend = null; render(); scrollTo(0, 0); if (view === 'feed') refreshFeed(); return; }
+  if (t.id === 'more') { feedN += 15; render(); return; }
+  if (t.dataset.elg) { const c = allC().find(x => x.id === t.dataset.elg); if (c) { $('#lg-' + c.id).innerHTML = legForm(c); $('#lgt-' + c.id).focus(); } return; }
+  if (t.dataset.clg) { const c = allC().find(x => x.id === t.dataset.clg); if (c) $('#lg-' + c.id).innerHTML = legHtml(c, true); return; }
+  if (t.dataset.dcm) {
+    if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = 'Confirmer'; return; }
+    const c = allC().find(x => x.id === t.dataset.p); t.disabled = true;
+    try { await store.removeComment(t.dataset.dcm); CM[c.id] = CM[c.id].filter(k => k.id !== t.dataset.dcm); $('#cm-' + c.id).innerHTML = cmHtml(c); }
+    catch { t.disabled = false; t.textContent = 'Échec, réessayer'; }
+    return;
+  }
   if (t.dataset.f != null) { filt = +t.dataset.f; render(); return; }
   if (t.dataset.s != null) { openSheet(+t.dataset.s); return; }
   if (t.id === 'close') { $('#sheet').hidden = true; return; }
@@ -322,7 +404,7 @@ document.addEventListener('click', async e => {
   }
   if (t.id === 'save') {
     const s = S.find(x => x.num === pend.num), v = +($('#sz')?.value || 0) || null;
-    const c = { id: crypto.randomUUID(), num: s.num, date: today(), zone: pend.zone, photos: [...pend.photos], lat: window._pos?.latitude ?? null, lon: window._pos?.longitude ?? null, ...(isWeight(s) ? { poids: v } : { taille: v }) };
+    const c = { id: crypto.randomUUID(), num: s.num, date: today(), zone: pend.zone, photos: [...pend.photos], lat: window._pos?.latitude ?? null, lon: window._pos?.longitude ?? null, legende: $('#lg')?.value.trim() || null, ...(isWeight(s) ? { poids: v } : { taille: v }) };
     t.disabled = true; t.textContent = 'Enregistrement…';
     try { await store.add(c); } catch { t.disabled = false; t.textContent = 'Réessayer'; return; }
     const isNew = !under(s, c) && !C.some(x => x.num === s.num && !under(s, x));
@@ -330,12 +412,28 @@ document.addEventListener('click', async e => {
     $('#addb').innerHTML = `${c.photos[0] ? `<div class="hero" style="aspect-ratio:4/3"><img src="${c.photos[0]}" alt=""></div>` : ''}
     <div class="ok"><h3 style="font-size:22px">${isNew ? 'Nouvelle espèce débloquée !' : 'Prise enregistrée'}</h3>${esc(s.nom)} · <span class="tag" style="background:${R[rIdx(s.rarete)].c}">${s.rarete}</span>
     <div style="font-family:Fredoka;font-size:30px;margin-top:6px">+${p} pts</div>${under(s, c) ? 'Sous la taille légale : aucun point.' : [isNew ? '' : 'Espèce déjà dans ta collection : ses points de base ne comptent qu\'à la première capture.', tt ? `Ta plus grosse : ${tt.t} du groupe.` : ''].filter(Boolean).join(' ')}</div>
-    <button class="btn" data-v="col">Voir ma collection</button><button class="btn alt" data-v="add">Nouvelle prise</button>`;
+    <button class="btn" data-v="feed">Voir le fil</button><button class="btn alt" data-v="col">Voir ma collection</button><button class="btn alt" data-v="add">Nouvelle prise</button>`;
     document.querySelector('.top .score').innerHTML = `${total()} <small>pts</small>`;
   }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault();
+  const fc = e.target.classList;
+  if (fc.contains('cmf')) {
+    const f = e.target, i = f.querySelector('input'), b = f.querySelector('button'), txt = i.value.trim(), c = allC().find(x => x.id === f.dataset.id);
+    if (!txt || !c) return;
+    b.disabled = true;
+    try { const k = await store.addComment(c.id, txt); (CM[c.id] ||= []).push(k); $('#cm-' + c.id).innerHTML = cmHtml(c); i.value = ''; }
+    catch { i.setCustomValidity('Commentaire non envoyé, réessaie.'); i.reportValidity(); i.setCustomValidity(''); }
+    b.disabled = false; return;
+  }
+  if (fc.contains('lgf')) {
+    const f = e.target, c = allC().find(x => x.id === f.dataset.id), b = f.querySelector('button'); if (!c) return;
+    b.disabled = true;
+    try { await store.setLegende(c, f.querySelector('textarea').value.trim()); $('#lg-' + c.id).innerHTML = legHtml(c, true); }
+    catch (err) { f.querySelector('[role=status]').textContent = 'Non enregistré : ' + err.message; b.disabled = false; }
+    return;
+  }
   if (e.target.id === 'loginf') {
     const b = e.target.querySelector('button'); b.disabled = true;
     $('#loginn').textContent = 'Connexion…';
@@ -359,7 +457,7 @@ document.addEventListener('submit', async e => {
     b.disabled = false;
   }
   if (e.target.id === 'pseudof') {
-    try { await store.setPseudo($('#ps').value.trim()); view = 'col'; await boot(); }
+    try { await store.setPseudo($('#ps').value.trim()); view = 'feed'; await boot(); }
     catch { $('#psn').textContent = 'Ce pseudo n\'a pas pu être enregistré, réessaie.'; }
   }
 });
@@ -470,6 +568,7 @@ async function boot() {
     if (!store.user()) { view = 'login'; return render(); }
     if (!(await store.profile())) { view = 'pseudo'; return render(); }
     ADMIN = await store.isAdmin().catch(() => false);
+    PS = await store.pseudos().catch(() => ({}));
   }
   C = await store.all();
   render();
